@@ -212,7 +212,9 @@ async function initMic() {
     micSrc.connect(analyser);
     mixDest = audio.createMediaStreamDestination();             // clip audio = mic + intro voice (not via speaker)
     micSrc.connect(mixDest);
-    introData.then(b => b && audio.decodeAudioData(b)).then(b => { introBuf = b; }).catch(() => {});
+    $('live').textContent = 'Lade Intro…';
+    // wait for the intro, otherwise the first round starts before it is decoded (and has no intro)
+    introBuf = await introData.then(b => b && audio.decodeAudioData(b)).catch(() => null);
   } catch (e) { $('msg').textContent = 'Kein Mikrofonzugriff (HTTPS nötig): ' + e.message; return false; }
   // selfie cam – game works without it, the stage just stays black
   startCam();
