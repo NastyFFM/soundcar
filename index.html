@@ -309,14 +309,24 @@ function compose() {
   if (playing) {
     r.font = '800 30px system-ui'; r.textAlign = 'center'; r.fillStyle = '#eee';
     r.fillText($('hint').textContent, RW / 2, RH - RHUD + 42);
-    const y = RH - 70, bw = RW - 48, armed = now - peakT < 800;
+    const y = RH - 70, bw = RW - 48;
     r.fillStyle = '#333'; r.fillRect(24, y, bw, 46);
     const gr = r.createLinearGradient(24, 0, 24 + bw, 0);
     gr.addColorStop(0, '#3c6'); gr.addColorStop(0.7, '#fc3'); gr.addColorStop(1, '#f33');
     r.fillStyle = gr; r.fillRect(24, y, bw * rpm, 46);
-    r.lineWidth = 4;
-    r.strokeStyle = armed ? '#fff' : '#fff6'; r.strokeRect(24, y, bw * 0.5, 46);
-    r.strokeStyle = armed ? '#fff6' : '#fff'; r.strokeRect(24 + bw * 0.85, y, bw * 0.15, 46);
+    // zones: same state, label and blink as the DOM bar (#zLo/#zHi, blink = .3s alternate)
+    const blink = 0.2 + 0.33 * Math.abs(((now / 300) % 2) - 1);
+    [[$('zLo'), 24, bw * 0.5], [$('zHi'), 24 + bw * 0.85, bw * 0.15]].forEach(([z, x, zw]) => {
+      const on = z.classList.contains('on');
+      if (on) { r.fillStyle = `rgba(255,255,255,${blink})`; r.fillRect(x, y, zw, 46); }
+      r.lineWidth = 4; r.setLineDash(on ? [] : [10, 8]);
+      r.strokeStyle = on ? '#fff' : '#fff6'; r.strokeRect(x, y, zw, 46);
+      r.setLineDash([]);
+      r.font = '800 22px system-ui'; r.textAlign = 'center'; r.fillStyle = '#fff';
+      r.shadowColor = '#000'; r.shadowBlur = 4;
+      r.fillText(z.textContent, x + zw / 2, y + 31);
+      r.shadowBlur = 0;
+    });
   } else {
     r.textAlign = 'center'; r.fillStyle = '#eee'; r.font = '700 30px system-ui';
     r.fillText(`Top-Speed ${Math.round(topSpeed)} km/h · ${crashes} Crash${crashes === 1 ? '' : 'es'}`, RW / 2, RH - RHUD + 50);
