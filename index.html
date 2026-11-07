@@ -190,15 +190,24 @@ async function initMic() {
   return true;
 }
 
+// only one camera request at a time: a 2nd getUserMedia on iOS mutes the 1st stream -> black/frozen picture
+let camReq = null;
 function startCam() {
-  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 720, height: 720 } })
-    .then(s => { $('cam').srcObject = s; $('cam').play().catch(() => {}); }).catch(() => {});
+  if (camReq) return;
+  const cam = $('cam');
+  camReq = navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 720, height: 720 } })
+    .then(s => {
+      cam.srcObject?.getTracks().forEach(t => t.stop());       // release the old (ended) stream
+      cam.srcObject = s; cam.play().catch(() => {});
+    })
+    .catch(() => {})
+    .finally(() => { camReq = null; });
 }
 // iOS pauses the video (or ends the camera track) when the page goes to background,
 // e.g. while the share sheet is open -> resume or re-open the camera when we're back / on replay
 function ensureCam() {
   const cam = $('cam'), track = cam.srcObject?.getVideoTracks()[0];
-  if (!analyser) return;                                        // camera not wanted yet
+  if (!analyser || camReq) return;                              // camera not wanted yet / already starting
   if (!track || track.readyState === 'ended') startCam();
   else cam.play().catch(() => {});
 }
