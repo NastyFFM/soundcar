@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>Soundcar</title>
 <style>
-  body{margin:0;background:#111;color:#eee;font-family:system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column;overflow:hidden;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+  body{margin:0;background:#111;color:#eee;font-family:system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
   [hidden]{display:none!important}
 
   /* --- face cam stage (the TikTok part) --- */
@@ -54,7 +54,8 @@
   #info{display:flex;justify-content:space-between;align-items:center;font-size:12px;opacity:.7}
 
   /* --- menus cover the road, face stays visible above --- */
-  #overlay{position:fixed;top:44dvh;left:0;right:0;bottom:0;background:#111;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:16px;gap:12px;overflow:auto}
+  #overlay{position:fixed;top:44dvh;left:0;right:0;bottom:0;background:#111;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:16px;gap:12px;overflow:auto;touch-action:pan-y}
+  #touch{position:fixed;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;border:4px solid #fff;background:#fc35;box-shadow:0 0 0 3px #000a,0 0 18px #fc3;pointer-events:none;z-index:5}
   #overlay h1{margin:0;font-size:26px}
   #msg{font-size:16px;max-width:320px;line-height:1.4}
   #live{font-size:14px;opacity:.6;min-height:1em}
@@ -84,6 +85,7 @@
   <div id="pop" class="gold">SOUND<br>CAR</div>
 </div>
 <canvas id="road"></canvas>
+<div id="touch" hidden></div>
 <div id="hud">
   <div id="hint"></div>
   <div id="rpm"><div id="fill"></div><div class="zone" id="zLo">TIEF</div><div class="zone" id="zHi">HOCH</div></div>
@@ -336,6 +338,13 @@ function compose() {
       r.fillText(z.textContent, x + zw / 2, y + 31);
       r.shadowBlur = 0;
     });
+    if (touch.on) {                                             // finger position, mapped from screen layout to clip layout
+      const sh = innerHeight * 0.44, x = touch.x / innerWidth * RW;
+      const y = touch.y < sh ? touch.y / sh * RSTAGE : RSTAGE + (touch.y - sh) / (innerHeight - sh) * (RH - RSTAGE);
+      r.beginPath(); r.arc(x, y, 50, 0, Math.PI * 2);
+      r.fillStyle = '#ffcc3355'; r.fill();
+      r.lineWidth = 7; r.strokeStyle = '#fff'; r.shadowColor = '#fc3'; r.shadowBlur = 24; r.stroke(); r.shadowBlur = 0;
+    }
   } else {
     r.textAlign = 'center'; r.fillStyle = '#eee'; r.font = '700 30px system-ui';
     r.fillText(`Top-Speed ${Math.round(topSpeed)} km/h · ${crashes} Crash${crashes === 1 ? '' : 'es'}`, RW / 2, RH - RHUD + 50);
@@ -437,7 +446,7 @@ function endRound() {
 function play() {
   $('overlay').hidden = true; $('prog').hidden = true; $('entry').hidden = true;
   speed = 0; gear = 1; rpm = 0; dist = 0; topSpeed = 0; crashes = 0;
-  obstacles = []; lane = 1; carX = 1; lastCount = 0;
+  obstacles = []; steerX = 1; carX = 1; lastCount = 0; touch.on = false; $('touch').hidden = true;
   roundStart = performance.now() + COUNTDOWN_MS; lastT = performance.now();
   pop('', 0);
   ensureCam();
@@ -503,10 +512,23 @@ function loop(t) {
   requestAnimationFrame(loop);
 }
 
-// lanes: 0 = left, 1 = right. Tap left/right half of the screen (or arrow keys) to switch.
-let lane = 1, carX = 1, obstacles = [], nextGap = 300, crashes = 0;
-document.body.onpointerdown = e => { if (playing) lane = e.clientX < innerWidth / 2 ? 0 : 1; };
-onkeydown = e => { if (e.key === 'ArrowLeft') lane = 0; if (e.key === 'ArrowRight') lane = 1; };
+// steering: hold a finger anywhere and slide; finger x across the screen = car x across the road (absolute).
+// carX/steerX: 0 = left lane centre, 1 = right lane centre, clamped to stay on the road.
+let steerX = 1, carX = 1, obstacles = [], nextGap = 300, crashes = 0;
+const touch = { on: false, x: 0, y: 0 };
+function steer(e) {
+  if (!playing) return;
+  touch.on = true; touch.x = e.clientX; touch.y = e.clientY;
+  steerX = Math.min(1.3, Math.max(-0.3, (e.clientX / innerWidth - 0.25) * 2));   // 25% / 75% of screen = lane centres
+  const d = $('touch'); d.hidden = false; d.style.left = e.clientX + 'px'; d.style.top = e.clientY + 'px';
+}
+document.body.onpointerdown = e => {
+  if (!playing || e.target.closest('button')) return;           // capture would swallow button clicks
+  document.body.setPointerCapture?.(e.pointerId); steer(e);
+};
+document.body.onpointermove = e => { if (touch.on) steer(e); };
+document.body.onpointerup = document.body.onpointercancel = () => { touch.on = false; $('touch').hidden = true; };
+onkeydown = e => { if (e.key === 'ArrowLeft') steerX = 0; if (e.key === 'ArrowRight') steerX = 1; };
 
 function draw() {
   const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1;
@@ -516,7 +538,7 @@ function draw() {
 
   // world update
   roadY = (roadY + dy) % 60;
-  carX += (lane - carX) * 0.25;
+  carX += (steerX - carX) * 0.3;
   for (const o of obstacles) o.y += dy;
   obstacles = obstacles.filter(o => o.y < h + 50);
   if ((nextGap -= dy) <= 0) {                                   // ponytail: random spacing, no "fair pattern" logic
