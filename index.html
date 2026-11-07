@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Soundcar</title>
+<style>
+  body{margin:0;background:#111;color:#eee;font-family:system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column;overflow:hidden;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+  [hidden]{display:none!important}
+
+  /* --- face cam stage (the TikTok part) --- */
+  #stage{position:relative;height:44dvh;flex:none;overflow:hidden;background:#000;--amp:6px}
+  #stage > *{position:absolute;pointer-events:none}
+  #cam{inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1) translate(var(--jx,0),var(--jy,0)) scale(var(--zoom,1));--zoom:1}
+  #cam.punch{animation:punch .45s ease-out}
+  @keyframes punch{from{transform:scaleX(-1) scale(calc(var(--zoom) * 1.35))}}
+  #lines{inset:-30%;opacity:0;
+    background:repeating-conic-gradient(from 0deg,#fff0 0deg 5deg,#fffc 5deg 5.6deg);
+    -webkit-mask:radial-gradient(circle,#0000 22%,#000 45%);mask:radial-gradient(circle,#0000 22%,#000 45%)}
+  #vig{inset:0;opacity:0;background:radial-gradient(ellipse at center,#0000 45%,#300a 80%,#000e)}
+  #flash{inset:0;background:#f00;opacity:0}
+  #flash.on{animation:flash .6s ease-out}
+  @keyframes flash{from{opacity:.75}to{opacity:0}}
+  #stage.shake{animation:shake .4s}
+  @keyframes shake{
+    20%{transform:translate(var(--amp),calc(var(--amp)*-1)) rotate(2deg)}
+    40%{transform:translate(calc(var(--amp)*-1),var(--amp)) rotate(-2deg)}
+    60%{transform:translate(var(--amp),var(--amp))}
+    80%{transform:translate(calc(var(--amp)*-1),0)}
+  }
+  .chip{top:12px;font:800 20px system-ui;background:#000a;padding:4px 10px;border-radius:999px}
+  #time{left:12px} #dist{right:12px}
+  #tacho{left:14px;bottom:8px;font:900 76px/1 system-ui;color:#fc3;text-shadow:0 3px 0 #000,0 0 18px #000a;font-style:italic}
+  #tacho small{font-size:20px;margin-left:4px}
+  #gearTag{right:14px;bottom:14px;font:900 30px system-ui;color:#fff;text-shadow:0 2px 0 #000;font-style:italic}
+  #pop{inset:0;display:flex;align-items:center;justify-content:center;text-align:center;white-space:pre-line;
+    font:900 64px/1.05 system-ui;font-style:italic;color:#fff;-webkit-text-stroke:2px #000;text-shadow:0 5px 0 #000}
+  #pop.go{animation:pop .4s cubic-bezier(.2,2,.4,1)}
+  @keyframes pop{from{transform:scale(.3) rotate(-8deg);opacity:0}}
+  #pop.red{color:#f33}
+  #pop.gold{color:#fc3}
+
+  /* --- road + hud --- */
+  canvas{flex:1;min-height:0;width:100%;display:block}
+  #hud{padding:8px 12px 10px;display:grid;gap:6px}
+  #hint{font:800 15px system-ui;text-align:center;min-height:1.2em}
+  #rpm{position:relative;height:26px;background:#333;border-radius:8px;overflow:hidden}
+  #rpm #fill{position:absolute;inset:0 auto 0 0;width:0;background:linear-gradient(90deg,#3c6,#fc3 70%,#f33)}
+  .zone{position:absolute;top:0;bottom:0;display:flex;align-items:center;justify-content:center;font:800 11px system-ui;
+    color:#fff;text-shadow:0 1px 2px #000;border:2px dashed #fff6;border-radius:8px;box-sizing:border-box}
+  #zLo{left:0;width:50%} #zHi{left:85%;right:0}
+  .zone.on{border:2px solid #fff;background:#fff3;animation:blink .3s infinite alternate}
+  @keyframes blink{to{background:#fff8}}
+  #info{display:flex;justify-content:space-between;align-items:center;font-size:12px;opacity:.7}
+
+  /* --- menus cover the road, face stays visible above --- */
+  #overlay{position:fixed;top:44dvh;left:0;right:0;bottom:0;background:#111;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:16px;gap:12px;overflow:auto}
+  #overlay h1{margin:0;font-size:26px}
+  #msg{font-size:16px;max-width:320px;line-height:1.4}
+  #live{font-size:14px;opacity:.6;min-height:1em}
+  #prog{width:240px;height:8px;background:#333;border-radius:4px;overflow:hidden}
+  #prog div{height:100%;width:0;background:#fc3}
+  #board{min-width:220px}
+  #scores{margin:4px 0 0;padding-left:28px;text-align:left;font-size:17px;line-height:1.5}
+  #scores li.me{color:#fc3;font-weight:700}
+  #entry{display:flex;gap:8px}
+  #entry input{font-size:18px;padding:10px;border-radius:10px;border:0;width:150px}
+  #entry button{font-size:16px;padding:10px 14px}
+  .lbl{font-size:12px;opacity:.6;text-transform:uppercase;letter-spacing:.05em}
+  button{font-size:20px;padding:12px 28px;border:0;border-radius:12px;background:#fc3;color:#111;font-weight:700}
+  .small{font-size:13px;padding:6px 12px;background:#333;color:#eee}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="cam" autoplay muted playsinline></video>
+  <div id="lines"></div>
+  <div id="vig"></div>
+  <div id="flash"></div>
+  <div class="chip" id="time">⏱ 30 s</div>
+  <div class="chip" id="dist">0 m</div>
+  <div id="tacho">0<small>km/h</small></div>
+  <div id="gearTag">GANG 1</div>
+  <div id="pop" class="gold">SOUND<br>CAR</div>
+</div>
+<canvas id="road"></canvas>
+<div id="hud">
+  <div id="hint"></div>
+  <div id="rpm"><div id="fill"></div><div class="zone" id="zLo">TIEF</div><div class="zone" id="zHi">HOCH</div></div>
+  <div id="info"><span id="hz">– Hz</span><button class="small" id="recal">Kalibrieren</button></div>
+</div>
+<div id="overlay">
+  <h1>Soundcar</h1>
+  <div id="msg">Mach mit dem Mund ein Motorgeräusch: tief = wenig Gas, hoch = viel Gas.<br>Ganz oben und wieder tief runter = hochschalten. Tippen links/rechts = Spur wechseln.</div>
+  <div id="prog" hidden><div></div></div>
+  <div id="live"></div>
+  <form id="entry" hidden><input id="name" maxlength="12" placeholder="Dein Name" required autocomplete="off"><button>Eintragen</button></form>
+  <div id="board"><div class="lbl">Top 3 auf diesem Gerät</div><ol id="scores"></ol></div>
+  <button id="share" hidden>🎬 Video teilen</button>
+  <button id="start">Losfahren</button>
+  <button id="calib">Kalibrieren & starten</button>
+</div>
+<script>
+const GEARS = 5, KMH_PER_GEAR = 40;
+const $ = id => document.getElementById(id);
+let audio, analyser, buf, lo, hi, micStream, playing = false;
+try { [lo, hi] = JSON.parse(localStorage.soundcarCalib); } catch {}
+
+// Autocorrelation pitch detection. Returns Hz, or 0 if silent/unvoiced.
+// ponytail: plain ACF, ~1M mults/frame; switch to YIN/FFT if phones stutter.
+function detectPitch(b, sr) {
+  let rms = 0; for (const v of b) rms += v * v;
+  if (Math.sqrt(rms / b.length) < 0.01) return 0;           // silence gate (tune if mic is noisy)
+  const minLag = Math.floor(sr / 1500), maxLag = Math.floor(sr / 60), n = b.length - maxLag;
+  let e0 = 0; for (let i = 0; i < n; i++) e0 += b[i] * b[i];
+  const c = new Float32Array(maxLag + 2);
+  let max = 0;
+  for (let lag = minLag; lag <= maxLag + 1; lag++) {
+    let s = 0; for (let i = 0; i < n; i++) s += b[i] * b[i + lag];
+    c[lag] = s / e0; if (lag <= maxLag && c[lag] > max) max = c[lag];
+  }
+  if (max < 0.4) return 0;                                 // too noisy, no clear pitch
+  // first peak near the max -> avoids octave-too-low errors
+  for (let lag = minLag + 1; lag <= maxLag; lag++) {
+    if (c[lag] >= 0.9 * max && c[lag] >= c[lag - 1] && c[lag] >= c[lag + 1]) {
+      const a = c[lag - 1], m = c[lag], z = c[lag + 1], d = a - 2 * m + z;
+      return sr / (d ? lag + 0.5 * (a - z) / d : lag);
+    }
+  }
+  return 0;
+}
+
+// self-check
+(() => {
+  const sr = 48000, sine = f => Float32Array.from({ length: 2048 }, (_, i) => 0.5 * Math.sin(2 * Math.PI * f * i / sr));
+  for (const f of [90, 220, 600]) console.assert(Math.abs(detectPitch(sine(f), sr) - f) < 3, 'pitch', f, detectPitch(sine(f), sr));
+  console.assert(detectPitch(new Float32Array(2048), sr) === 0, 'silence');
+})();
+
+const pitch = () => (analyser.getFloatTimeDomainData(buf), detectPitch(buf, audio.sampleRate));
+
+function sample(label, ms = 2500) {
+  return new Promise(res => {
+    $('msg').innerHTML = label + '<br><small>Ton halten, bis der Balken voll ist</small>'; $('prog').hidden = false;
+    const got = []; let voicedMs = 0, last = performance.now(), start = last;
+    (function tick(t) {
+      const f = pitch(), dt = t - last; last = t;
+      $('live').textContent = f ? Math.round(f) + ' Hz' : '… (kein Ton erkannt)';
+      if (f) { got.push(f); voicedMs += dt; }
+      $('prog').firstChild.style.width = Math.min(100, voicedMs / ms * 100) + '%';
+      // ponytail: after 8s take what we have, noisy "iiih" often only half-detected
+      if (voicedMs < ms && !(t - start > 8000 && got.length >= 10)) return requestAnimationFrame(tick);
+      got.sort((a, b) => a - b);
+      res(got[got.length >> 1]);                              // median
+    })(last);
+  });
+}
+
+async function calibrate() {
+  playing = false; $('overlay').hidden = false; $('start').hidden = $('calib').hidden = true;
+  $('entry').hidden = $('board').hidden = $('share').hidden = true;
+  stopRec(true); pop('', 0);
+  for (;;) {
+    lo = await sample('Mach ein <b>TIEFES</b> Motorgeräusch und halte es… <i>brrrm</i>');
+    hi = await sample('Jetzt ein <b>HOHES</b> Motorgeräusch… <i>iiiiih</i>');
+    if (hi > lo * 1.3) break;
+    $('msg').textContent = 'Hoch und tief lagen zu nah beieinander – nochmal!';
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  try { localStorage.soundcarCalib = JSON.stringify([lo, hi]); } catch {}
+  play();
+}
+
+// show errors on the phone screen (no devtools there)
+onerror = onunhandledrejection = e => { $('live').textContent = 'Fehler: ' + (e.message || e.reason); };
+
+async function initMic() {
+  if (analyser) return true;
+  $('live').textContent = 'Starte Mikrofon…';
+  try {
+    audio ||= new AudioContext(); audio.resume();               // inside the tap, before any await (iOS Safari)
+    if (!navigator.mediaDevices) throw new Error('kein mediaDevices – Seite über https:// öffnen');
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    $('live').textContent = 'Mikro ok'; micStream = stream;
+    analyser = audio.createAnalyser(); analyser.fftSize = 2048; buf = new Float32Array(2048);
+    audio.createMediaStreamSource(stream).connect(analyser);
+  } catch (e) { $('msg').textContent = 'Kein Mikrofonzugriff (HTTPS nötig): ' + e.message; return false; }
+  // selfie cam – game works without it, the stage just stays black
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 720, height: 720 } })
+    .then(s => { $('cam').srcObject = s; }).catch(() => {});
+  return true;
+}
+
+// saved calibration -> "Losfahren" is the main button, calibrating is optional
+const hasCalib = () => lo && hi;
+$('start').hidden = !hasCalib();
+$('calib').textContent = hasCalib() ? 'Neu kalibrieren' : 'Kalibrieren & starten';
+$('calib').className = hasCalib() ? 'small' : '';
+$('start').onclick = async () => (await initMic()) && play();
+$('calib').onclick = async () => (await initMic()) && calibrate();
+$('recal').onclick = () => audio && calibrate();
+
+// --- face cam effects ---
+function restart(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+function pop(text, ms = 900, color = '') {
+  const p = $('pop');
+  p.textContent = text; p.className = color; restart(p, 'go');
+  clearTimeout(pop.t); if (ms) pop.t = setTimeout(() => { p.textContent = ''; }, ms);
+  Object.assign(fx, { popText: text, popColor: { gold: '#fc3', red: '#f33' }[color] || '#fff', popT: performance.now(), popMs: ms });
+}
+function shake(px) {
+  $('stage').style.setProperty('--amp', px + 'px'); restart($('stage'), 'shake');
+  fx.shakeT = performance.now(); fx.amp = px;
+}
+
+function onShift() { restart($('cam'), 'punch'); fx.punchT = performance.now(); shake(4); pop('GANG ' + gear + '!', 700, 'gold'); }
+function onCrash() {
+  restart($('flash'), 'on'); fx.flashT = performance.now(); shake(16); pop('CRASH!', 900, 'red');
+  navigator.vibrate?.(200);
+  const cam = $('cam'); cam.pause(); setTimeout(() => cam.play(), 700);   // freeze-frame the face
+}
+
+// --- clip recording: redraw stage + road into one 9:16 canvas, record it with the mic audio ---
+// ponytail: DOM/CSS effects can't be recorded, so compose() re-draws them on canvas (keep both in sync by hand)
+const RW = 720, RH = 1280, RSTAGE = Math.round(RH * 0.44), RHUD = 130;
+const rc = document.createElement('canvas'); rc.width = RW; rc.height = RH;
+const r = rc.getContext('2d');
+const JITTER = 3;                                               // px of speed jitter at top speed (screen px)
+let fx = { jx: 0, jy: 0, shakeT: -1e9, amp: 0, flashT: -1e9, punchT: -1e9, popT: 0, popText: '', popColor: '#fff', popMs: 0 };
+let recorder = null, clip = null, recStopT = 0;
+// H.264 + AAC first: plain 'video/mp4' gives Opus audio in Chrome, which WhatsApp/TikTok play silent
+const REC_TYPE = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm']
+  .find(t => window.MediaRecorder?.isTypeSupported(t));
+
+function txt(s, x, y, size, color, align = 'left') {
+  r.font = `italic 900 ${size}px system-ui`; r.textAlign = align; r.textBaseline = 'alphabetic';
+  r.lineJoin = 'round'; r.lineWidth = size / 7; r.strokeStyle = '#000';
+  r.strokeText(s, x, y); r.fillStyle = color; r.fillText(s, x, y);
+}
+
+function compose() {
+  const now = performance.now(), v = speed / (GEARS * KMH_PER_GEAR), cam = $('cam');
+  // stage
+  r.save();
+  r.beginPath(); r.rect(0, 0, RW, RSTAGE); r.clip();
+  if (now - fx.shakeT < 400) { const a = fx.amp * 2 * (1 - (now - fx.shakeT) / 400); r.translate((Math.random() - .5) * 2 * a, (Math.random() - .5) * 2 * a); }
+  r.fillStyle = '#000'; r.fillRect(-50, -50, RW + 100, RSTAGE + 100);
+  if (cam.videoWidth) {
+    const punch = now - fx.punchT < 450 ? 0.35 * (1 - (now - fx.punchT) / 450) : 0;
+    const s = Math.max(RW / cam.videoWidth, RSTAGE / cam.videoHeight) * (1 + v * 0.25) * (1 + punch);
+    const dw = cam.videoWidth * s, dh = cam.videoHeight * s;
+    r.save(); r.translate(RW, 0); r.scale(-1, 1);
+    r.filter = `saturate(${1 + v}) contrast(${1 + v * 0.3})`;    // ignored where unsupported
+    const k = RW / innerWidth;                                  // same jitter as on screen, scaled to clip size
+    r.drawImage(cam, (RW - dw) / 2 - fx.jx * k, (RSTAGE - dh) / 2 + fx.jy * k, dw, dh);
+    r.restore();
+  }
+  const la = Math.min(1, Math.max(0, v - 0.15) * 1.3);
+  if (la) {                                                     // speed lines
+    r.save(); r.globalAlpha = la; r.strokeStyle = '#fff'; r.lineWidth = 4;
+    const cx = RW / 2, cy = RSTAGE / 2, R0 = RSTAGE * 0.45;
+    for (let i = 0; i < 64; i++) {
+      const a = i / 64 * Math.PI * 2 + Math.random() * 0.06, k = 1 + Math.random() * 0.4;
+      r.beginPath(); r.moveTo(cx + Math.cos(a) * R0 * k, cy + Math.sin(a) * R0 * k);
+      r.lineTo(cx + Math.cos(a) * RW, cy + Math.sin(a) * RW); r.stroke();
+    }
+    r.restore();
+  }
+  if (v > 0) {                                                  // vignette
+    const vg = r.createRadialGradient(RW / 2, RSTAGE / 2, RSTAGE * 0.3, RW / 2, RSTAGE / 2, RW * 0.75);
+    vg.addColorStop(0, '#0000'); vg.addColorStop(1, `rgba(20,0,0,${0.9 * v})`);
+    r.fillStyle = vg; r.fillRect(0, 0, RW, RSTAGE);
+  }
+  if (now - fx.flashT < 600) { r.fillStyle = `rgba(255,0,0,${0.75 * (1 - (now - fx.flashT) / 600)})`; r.fillRect(0, 0, RW, RSTAGE); }
+  txt($('time').textContent, 24, 56, 40, '#fff');
+  txt($('dist').textContent, RW - 24, 56, 40, '#fff', 'right');
+  txt(String(Math.round(speed)), 28, RSTAGE - 28, 150, `hsl(${50 - v * 50},100%,55%)`);
+  txt('km/h', 28 + r.measureText(String(Math.round(speed))).width + 10, RSTAGE - 30, 36, `hsl(${50 - v * 50},100%,55%)`);
+  txt('GANG ' + gear, RW - 28, RSTAGE - 34, 56, '#fff', 'right');
+  if (fx.popText && (!fx.popMs || now - fx.popT < fx.popMs)) {   // pop text with overshoot
+    const k = Math.min(1, (now - fx.popT) / 300), sc = 0.3 + 0.7 * k + Math.sin(k * Math.PI) * 0.25;
+    const lines = fx.popText.split('\n'), size = 120;
+    r.save(); r.translate(RW / 2, RSTAGE / 2); r.scale(sc, sc);
+    lines.forEach((l, i) => txt(l, 0, (i - (lines.length - 1) / 2) * size * 1.05 + size * 0.35, size, fx.popColor, 'center'));
+    r.restore();
+  }
+  r.restore();
+
+  // road (cover-crop the game canvas into the middle band)
+  const bh = RH - RSTAGE - RHUD, sc = Math.max(RW / cv.width, bh / cv.height);
+  const sw = RW / sc, sh = bh / sc;
+  r.drawImage(cv, (cv.width - sw) / 2, (cv.height - sh) / 2, sw, sh, 0, RSTAGE, RW, bh);
+
+  // bottom: shift coach while playing, end card after the round
+  r.fillStyle = '#111'; r.fillRect(0, RH - RHUD, RW, RHUD);
+  if (playing) {
+    r.font = '800 30px system-ui'; r.textAlign = 'center'; r.fillStyle = '#eee';
+    r.fillText($('hint').textContent, RW / 2, RH - RHUD + 42);
+    const y = RH - 70, bw = RW - 48, armed = now - peakT < 800;
+    r.fillStyle = '#333'; r.fillRect(24, y, bw, 46);
+    const gr = r.createLinearGradient(24, 0, 24 + bw, 0);
+    gr.addColorStop(0, '#3c6'); gr.addColorStop(0.7, '#fc3'); gr.addColorStop(1, '#f33');
+    r.fillStyle = gr; r.fillRect(24, y, bw * rpm, 46);
+    r.lineWidth = 4;
+    r.strokeStyle = armed ? '#fff' : '#fff6'; r.strokeRect(24, y, bw * 0.5, 46);
+    r.strokeStyle = armed ? '#fff6' : '#fff'; r.strokeRect(24 + bw * 0.85, y, bw * 0.15, 46);
+  } else {
+    r.textAlign = 'center'; r.fillStyle = '#eee'; r.font = '700 30px system-ui';
+    r.fillText(`Top-Speed ${Math.round(topSpeed)} km/h · ${crashes} Crash${crashes === 1 ? '' : 'es'}`, RW / 2, RH - RHUD + 50);
+    r.fillStyle = '#fc3'; r.font = 'italic 900 36px system-ui';
+    r.fillText('Schaffst du mehr? 🏁 SOUNDCAR', RW / 2, RH - RHUD + 100);
+  }
+}
+
+function startRec() {
+  stopRec(true);
+  $('share').hidden = true;
+  if (!REC_TYPE || !rc.captureStream || !micStream) return;      // no recording support -> game still works
+  const stream = new MediaStream([...rc.captureStream(30).getVideoTracks(), ...micStream.getAudioTracks()]);
+  const chunks = [], rec = new MediaRecorder(stream, { mimeType: REC_TYPE, videoBitsPerSecond: 5e6, audioBitsPerSecond: 128e3 });
+  rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  rec.onstop = () => {
+    stream.getVideoTracks().forEach(t => t.stop());
+    if (rec.discard) return;
+    const ext = REC_TYPE.startsWith('video/mp4') ? 'mp4' : 'webm';
+    clip = new File(chunks, `soundcar-${Math.round(dist)}m.${ext}`, { type: REC_TYPE.split(';')[0] });
+    $('share').hidden = playing;
+  };
+  rec.start();                                                  // no timeslice: one regular (non-fragmented) file, uploads cleanly
+  recorder = rec;
+  let odd = false;
+  (function tick() {                                            // 30fps is plenty for the clip
+    if (recorder !== rec || rec.state !== 'recording') return;
+    if ((odd = !odd)) compose();
+    requestAnimationFrame(tick);
+  })();
+}
+
+function stopRec(discard = false) {
+  clearTimeout(recStopT);
+  if (recorder?.state === 'recording') { recorder.discard = discard; recorder.stop(); }
+  recorder = null;
+}
+
+$('share').onclick = async () => {
+  if (!clip) return;
+  if (navigator.canShare?.({ files: [clip] })) {
+    try { await navigator.share({ files: [clip], title: 'Soundcar' }); } catch {}   // user cancelled = fine
+  } else {                                                      // desktop / no share sheet: download
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(clip); a.download = clip.name; a.click();
+  }
+};
+
+// --- game ---
+let speed = 0, gear = 1, rpm = 0, peakT = -1e9, roadY = 0;
+const cv = $('road'), g = cv.getContext('2d');
+
+// --- round & highscore ---
+const ROUND_MS = 30000, COUNTDOWN_MS = 3000;
+let roundStart = 0, lastT = 0, dist = 0, topSpeed = 0, myScore = null, lastCount = 0;
+let scores = []; try { scores = JSON.parse(localStorage.soundcarScores) || []; } catch {}
+
+const qualifies = m => m > 0 && (scores.length < 3 || m > scores[scores.length - 1].m);
+function showScores() {
+  $('scores').replaceChildren(...scores.map(s => {
+    const li = document.createElement('li');
+    li.textContent = `${s.name} – ${s.m} m`;                    // textContent: names are user input
+    if (s === myScore) li.className = 'me';
+    return li;
+  }));
+  $('board').hidden = !scores.length;
+}
+showScores();
+
+$('entry').onsubmit = e => {
+  e.preventDefault();
+  myScore = { name: $('name').value.trim() || '???', m: Math.round(dist) };
+  scores = [...scores, myScore].sort((a, b) => b.m - a.m).slice(0, 3);
+  try { localStorage.soundcarScores = JSON.stringify(scores); } catch {}
+  $('entry').hidden = true; showScores();
+  $('msg').querySelector('b').textContent = 'Eingetragen!';
+  pop(`${myScore.name.toUpperCase()}\n${myScore.m} m 🏆`, 0, 'gold');
+};
+
+function endRound() {
+  playing = false; myScore = null;
+  const m = Math.round(dist), best = qualifies(m);
+  $('overlay').hidden = false; $('live').textContent = '';
+  $('time').textContent = '⏱ 0 s'; $('dist').textContent = m + ' m';
+  speed = 0; $('tacho').firstChild.textContent = 0;               // calm end card: no speed lines/zoom
+  $('lines').style.opacity = $('vig').style.opacity = 0; $('cam').style.setProperty('--zoom', 1);
+  fx.jx = fx.jy = 0; $('cam').style.setProperty('--jx', '0px'); $('cam').style.setProperty('--jy', '0px');
+  $('overlay').querySelector('h1').textContent = m + ' m';
+  $('msg').innerHTML = `Top-Speed ${Math.round(topSpeed)} km/h · ${crashes} Crash${crashes === 1 ? '' : 'es'}` +
+    (best ? '<br><b>Neuer Highscore! Trag dich ein:</b>' : '');
+  $('entry').hidden = !best; $('name').value = '';
+  recStopT = setTimeout(stopRec, 3500);                         // keep 3.5s of end card in the clip
+  $('start').hidden = $('calib').hidden = false; $('start').textContent = 'Nochmal';
+  $('calib').textContent = 'Neu kalibrieren'; $('calib').className = 'small';
+  showScores();
+  pop(`ZIEL!\n${m} m${best ? ' 🏆' : ''}`, 0, 'gold');
+}
+
+function play() {
+  $('overlay').hidden = true; $('prog').hidden = true; $('entry').hidden = true;
+  speed = 0; gear = 1; rpm = 0; dist = 0; topSpeed = 0; crashes = 0;
+  obstacles = []; lane = 1; carX = 1; lastCount = 0;
+  roundStart = performance.now() + COUNTDOWN_MS; lastT = performance.now();
+  pop('', 0);
+  startRec();
+  if (!playing) { playing = true; requestAnimationFrame(loop); }
+}
+
+function loop(t) {
+  if (!playing) return;
+  const dt = Math.min(100, t - lastT); lastT = t;
+  if (t > roundStart + ROUND_MS) return endRound();
+  const f = pitch();
+  if (f) {
+    const r = Math.min(1, Math.max(0, Math.log(f / lo) / Math.log(hi / lo)));   // log scale = perceived pitch
+    rpm += (r - rpm) * 0.3;
+  } else rpm += -rpm * 0.05;
+
+  const counting = t < roundStart;
+  if (counting) {
+    const n = Math.ceil((roundStart - t) / 1000);
+    if (n !== lastCount) { lastCount = n; pop(String(n), 0, 'gold'); }
+  } else if (lastCount) { lastCount = 0; pop('LOS!', 600, 'gold'); }
+
+  // upshift: hit the top, then dropped back down within 800ms
+  if (rpm > 0.85) peakT = t;
+  if (!counting && f && rpm < 0.5 && t - peakT < 800 && gear < GEARS) { gear++; peakT = -1e9; onShift(); }
+
+  const target = f ? (gear - 1 + rpm) * KMH_PER_GEAR : 0;
+  speed += (target - speed) * (target > speed ? 0.03 : 0.008);
+  if (!f && gear > 1 && speed < (gear - 1) * KMH_PER_GEAR * 0.8) gear--;   // downshift while coasting
+  if (counting) { speed = 0; gear = 1; }                                     // countdown: engine revs, car waits
+  dist += speed / 3.6 * dt / 1000;                                           // km/h -> m
+  topSpeed = Math.max(topSpeed, speed);
+
+  // speed look on the face: zoom in, speed lines, vignette, punchier colours
+  const v = speed / (GEARS * KMH_PER_GEAR), cam = $('cam');
+  cam.style.setProperty('--zoom', 1 + v * 0.25);
+  // speed jitter: tiny random offset every frame -> reads like natural motion blur
+  fx.jx = (Math.random() - .5) * 2 * JITTER * v; fx.jy = (Math.random() - .5) * 2 * JITTER * v;
+  cam.style.setProperty('--jx', fx.jx + 'px'); cam.style.setProperty('--jy', fx.jy + 'px');
+  cam.style.filter = `blur(${(v * 1.5).toFixed(2)}px) saturate(${1 + v}) contrast(${1 + v * 0.3})`;
+  $('lines').style.opacity = Math.max(0, v - 0.15) * 1.3;
+  $('lines').style.transform = `rotate(${Math.random() * 6}deg)`;          // flicker = anime speed lines
+  $('vig').style.opacity = v;
+  $('tacho').firstChild.textContent = Math.round(speed);
+  $('tacho').style.color = `hsl(${50 - v * 50},100%,55%)`;                  // yellow -> red
+  $('gearTag').textContent = 'GANG ' + gear;
+  $('time').textContent = '⏱ ' + Math.max(0, Math.ceil(Math.min(ROUND_MS, roundStart + ROUND_MS - t) / 1000)) + ' s';
+  $('dist').textContent = Math.round(dist) + ' m';
+  $('fill').style.width = rpm * 100 + '%';
+  // shift coach: same thresholds as the upshift rule above (0.85 / 0.5 / 800ms)
+  const armed = t - peakT < 800, maxed = gear === GEARS;
+  $('zHi').classList.toggle('on', !counting && !maxed && !armed);
+  $('zLo').classList.toggle('on', !counting && !maxed && armed);
+  $('zHi').textContent = armed ? '✓' : 'HOCH';
+  $('zLo').textContent = armed ? '↓ JETZT' : 'TIEF';
+  $('hint').textContent = counting ? 'Motor vorglühen – brumm schon mal!'
+    : maxed ? '5. Gang – hoch halten = Vollgas!'
+    : armed ? '⬇ Jetzt schnell TIEF runter = Gang ' + (gear + 1)
+    : '⬆ Ton hochziehen bis ins Feld HOCH';
+  $('hz').textContent = (f ? Math.round(f) : '–') + ' Hz  (kalibriert ' + Math.round(lo) + '–' + Math.round(hi) + ')';
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// lanes: 0 = left, 1 = right. Tap left/right half of the screen (or arrow keys) to switch.
+let lane = 1, carX = 1, obstacles = [], nextGap = 300, crashes = 0;
+document.body.onpointerdown = e => { if (playing) lane = e.clientX < innerWidth / 2 ? 0 : 1; };
+onkeydown = e => { if (e.key === 'ArrowLeft') lane = 0; if (e.key === 'ArrowRight') lane = 1; };
+
+function draw() {
+  const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1;
+  cv.width = w * dpr; cv.height = h * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);   // crisp on phone + in the clip
+  const rw = Math.min(w * 0.6, 260), x0 = (w - rw) / 2, laneX = l => w / 2 + (l ? 1 : -1) * rw / 4;
+  const dy = speed * 0.09;                                      // road is shorter now -> scroll slower to keep reaction time
+
+  // world update
+  roadY = (roadY + dy) % 60;
+  carX += (lane - carX) * 0.25;
+  for (const o of obstacles) o.y += dy;
+  obstacles = obstacles.filter(o => o.y < h + 50);
+  if ((nextGap -= dy) <= 0) {                                   // ponytail: random spacing, no "fair pattern" logic
+    obstacles.push({ lane: Math.random() < 0.5 ? 0 : 1, y: -40 });
+    nextGap = 160 + Math.random() * 260;
+  }
+  const carY = h - 66, cx = laneX(0) + carX * (laneX(1) - laneX(0));
+  if (obstacles.some(o => Math.abs(laneX(o.lane) - cx) < 32 && o.y + 34 > carY && o.y < carY + 52)) {
+    speed = 0; gear = 1; obstacles = []; crashes++;
+    onCrash();
+  }
+
+  // render
+  g.fillStyle = '#2a5'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#444'; g.fillRect(x0, 0, rw, h);
+  g.fillStyle = '#eee';
+  for (let y = roadY - 60; y < h; y += 60) g.fillRect(w / 2 - 3, y, 6, 30);
+  g.fillStyle = '#f80';
+  for (const o of obstacles) g.fillRect(laneX(o.lane) - 17, o.y, 34, 34);
+  g.fillStyle = '#e33'; g.fillRect(cx - 15, carY, 30, 52);   // car
+  g.fillStyle = '#fff'; g.font = 'bold 14px system-ui'; g.textAlign = 'left';
+  g.fillText('Crashes: ' + crashes, 8, 20);
+}
+draw();
+</script>
+</body>
+</html>
