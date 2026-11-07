@@ -69,6 +69,7 @@
   #entry button{font-size:16px;padding:10px 14px}
   .lbl{font-size:12px;opacity:.6;text-transform:uppercase;letter-spacing:.05em}
   button{font-size:20px;padding:12px 28px;border:0;border-radius:12px;background:#fc3;color:#111;font-weight:700}
+  button:disabled{opacity:.6;font-size:16px}
   .small{font-size:13px;padding:6px 12px;background:#333;color:#eee}
 </style>
 </head>
@@ -365,7 +366,7 @@ function startRec() {
     if (rec.discard) return;
     const ext = REC_TYPE.startsWith('video/mp4') ? 'mp4' : 'webm';
     clip = new File(chunks, `soundcar-${Math.round(dist)}m.${ext}`, { type: REC_TYPE.split(';')[0] });
-    $('share').hidden = playing;
+    $('share').hidden = playing; $('share').disabled = false; $('share').textContent = '🎬 Video teilen';
   };
   rec.start();                                                  // no timeslice: one regular (non-fragmented) file, uploads cleanly
   recorder = rec;
@@ -436,6 +437,10 @@ function endRound() {
   $('msg').innerHTML = `Top-Speed ${Math.round(topSpeed)} km/h · ${crashes} Crash${crashes === 1 ? '' : 'es'}` +
     (best ? '<br><b>Neuer Highscore! Trag dich ein:</b>' : '');
   $('entry').hidden = !best; $('name').value = '';
+  if (recorder) {                                               // clip still recording the end card + encoding
+    $('share').hidden = false; $('share').disabled = true;
+    $('share').textContent = '⏳ Video wird erzeugt – einen Moment…';
+  }
   recStopT = setTimeout(stopRec, 3500);                         // keep 3.5s of end card in the clip
   $('start').hidden = $('calib').hidden = false; $('start').textContent = 'Nochmal';
   $('calib').textContent = 'Neu kalibrieren'; $('calib').className = 'small';
