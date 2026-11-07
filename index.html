@@ -186,10 +186,23 @@ async function initMic() {
     audio.createMediaStreamSource(stream).connect(analyser);
   } catch (e) { $('msg').textContent = 'Kein Mikrofonzugriff (HTTPS nötig): ' + e.message; return false; }
   // selfie cam – game works without it, the stage just stays black
-  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 720, height: 720 } })
-    .then(s => { $('cam').srcObject = s; }).catch(() => {});
+  startCam();
   return true;
 }
+
+function startCam() {
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 720, height: 720 } })
+    .then(s => { $('cam').srcObject = s; $('cam').play().catch(() => {}); }).catch(() => {});
+}
+// iOS pauses the video (or ends the camera track) when the page goes to background,
+// e.g. while the share sheet is open -> resume or re-open the camera when we're back / on replay
+function ensureCam() {
+  const cam = $('cam'), track = cam.srcObject?.getVideoTracks()[0];
+  if (!analyser) return;                                        // camera not wanted yet
+  if (!track || track.readyState === 'ended') startCam();
+  else cam.play().catch(() => {});
+}
+document.addEventListener('visibilitychange', () => document.hidden || ensureCam());
 
 // saved calibration -> "Losfahren" is the main button, calibrating is optional
 const hasCalib = () => lo && hi;
@@ -408,6 +421,7 @@ function play() {
   obstacles = []; lane = 1; carX = 1; lastCount = 0;
   roundStart = performance.now() + COUNTDOWN_MS; lastT = performance.now();
   pop('', 0);
+  ensureCam();
   startRec();
   if (!playing) { playing = true; requestAnimationFrame(loop); }
 }
