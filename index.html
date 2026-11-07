@@ -38,6 +38,10 @@
   #pop.go{animation:pop .4s cubic-bezier(.2,2,.4,1)}
   @keyframes pop{from{transform:scale(.3) rotate(-8deg);opacity:0}}
   #pop.red{color:#f33}
+  #sub{left:12px;right:12px;top:30%;text-align:center;font:900 34px/1.15 system-ui;font-style:italic;color:#fff;
+    -webkit-text-stroke:1.5px #000;text-shadow:0 3px 0 #000}
+  #sub b{color:#fc3}
+  #skip{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:6}
   #pop.gold{color:#fc3}
 
   /* --- road + hud --- */
@@ -84,9 +88,11 @@
   <div id="tacho">0<small>km/h</small></div>
   <div id="gearTag">GANG 1</div>
   <div id="pop" class="gold">SOUND<br>CAR</div>
+  <div id="sub"></div>
 </div>
 <canvas id="road"></canvas>
 <div id="touch" hidden></div>
+<button id="skip" class="small" hidden>Intro überspringen ⏭</button>
 <div id="hud">
   <div id="hint"></div>
   <div id="rpm"><div id="fill"></div><div class="zone" id="zLo">TIEF</div><div class="zone" id="zHi">HOCH</div></div>
@@ -94,7 +100,7 @@
 </div>
 <div id="overlay">
   <h1>Soundcar</h1>
-  <div id="msg">Mach mit dem Mund ein Motorgeräusch: tief = wenig Gas, hoch = viel Gas.<br>Ganz oben und wieder tief runter = hochschalten. Tippen links/rechts = Spur wechseln.</div>
+  <div id="msg">Mach mit dem Mund ein Motorgeräusch: tief = wenig Gas, hoch = viel Gas.<br>Ganz oben und wieder tief runter = hochschalten. Finger halten &amp; schieben = lenken.</div>
   <div id="prog" hidden><div></div></div>
   <div id="live"></div>
   <form id="entry" hidden><input id="name" maxlength="12" placeholder="Dein Name" required autocomplete="off"><button>Eintragen</button></form>
@@ -106,7 +112,23 @@
 <script>
 const GEARS = 5, KMH_PER_GEAR = 40;
 const $ = id => document.getElementById(id);
-let audio, analyser, buf, lo, hi, micStream, playing = false;
+let audio, analyser, buf, lo, hi, micStream, mixDest, playing = false;
+
+// --- moderator intro: audio + karaoke subtitles (word times from whisper on Assets/intro.m4a) ---
+const INTRO_LINES = [
+  [['Welcome', 0], ['to', .28], ['Soundcar!', .52]],
+  [['The', 1.56], ['ultimate', 1.76], ['high-speed', 2.12], ['arcade', 2.86], ['experience.', 3.16]],
+  [['Turn', 4.5], ['up', 4.58], ['the', 4.74], ['volume,', 4.88]],
+  [['burn', 5.64], ['some', 5.86], ['serious', 6.12], ['rubber!', 6.6]],
+  [['Ready,', 7.54], ['set,', 8.08], ["let's", 8.92], ['play!', 9.06]],
+];
+const introData = fetch('Assets/intro.m4a').then(r => r.arrayBuffer()).catch(() => null);
+let introBuf = null, introSrc = null, introStart = 0, introEnd = 0;
+function subtitle(t) {                                          // current line, spoken words highlighted
+  const sec = (t - introStart) / 1000;
+  const line = [...INTRO_LINES].reverse().find(l => l[0][1] <= sec);
+  return line ? line.map(([w, at]) => [w, at <= sec]) : [];
+}
 try { [lo, hi] = JSON.parse(localStorage.soundcarCalib); } catch {}
 
 // Autocorrelation pitch detection. Returns Hz, or 0 if silent/unvoiced.
@@ -162,7 +184,7 @@ function sample(label, ms = 2500) {
 async function calibrate() {
   playing = false; $('overlay').hidden = false; $('start').hidden = $('calib').hidden = true;
   $('entry').hidden = $('board').hidden = $('share').hidden = true;
-  stopRec(true); pop('', 0);
+  stopRec(true); skipIntro(); pop('', 0);
   for (;;) {
     lo = await sample('Mach ein <b>TIEFES</b> Motorgeräusch und halte es… <i>brrrm</i>');
     hi = await sample('Jetzt ein <b>HOHES</b> Motorgeräusch… <i>iiiiih</i>');
@@ -186,7 +208,11 @@ async function initMic() {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     $('live').textContent = 'Mikro ok'; micStream = stream;
     analyser = audio.createAnalyser(); analyser.fftSize = 2048; buf = new Float32Array(2048);
-    audio.createMediaStreamSource(stream).connect(analyser);
+    const micSrc = audio.createMediaStreamSource(stream);
+    micSrc.connect(analyser);
+    mixDest = audio.createMediaStreamDestination();             // clip audio = mic + intro voice (not via speaker)
+    micSrc.connect(mixDest);
+    introData.then(b => b && audio.decodeAudioData(b)).then(b => { introBuf = b; }).catch(() => {});
   } catch (e) { $('msg').textContent = 'Kein Mikrofonzugriff (HTTPS nötig): ' + e.message; return false; }
   // selfie cam – game works without it, the stage just stays black
   startCam();
@@ -302,6 +328,19 @@ function compose() {
   txt(String(Math.round(speed)), 28, RSTAGE - 28, 150, `hsl(${50 - v * 50},100%,55%)`);
   txt('km/h', 28 + r.measureText(String(Math.round(speed))).width + 10, RSTAGE - 30, 36, `hsl(${50 - v * 50},100%,55%)`);
   txt('GANG ' + gear, RW - 28, RSTAGE - 34, 56, '#fff', 'right');
+  if (playing && now < introEnd) {                              // karaoke subtitles, word-wrapped
+    const size = 58, words = subtitle(now), rows = [[]];
+    r.font = `italic 900 ${size}px system-ui`;
+    const wOf = w => r.measureText(w + ' ').width;
+    for (const wd of words) {
+      const row = rows[rows.length - 1];
+      if (row.length && row.reduce((a, [w]) => a + wOf(w), 0) + wOf(wd[0]) > RW - 60) rows.push([wd]); else row.push(wd);
+    }
+    rows.forEach((row, i) => {
+      let x = (RW - row.reduce((a, [w]) => a + wOf(w), 0)) / 2;
+      for (const [w, said] of row) { txt(w, x, RSTAGE * 0.36 + i * size * 1.15, size, said ? '#fc3' : '#fff'); x += wOf(w); }
+    });
+  }
   if (fx.popText && (!fx.popMs || now - fx.popT < fx.popMs)) {   // pop text with overshoot
     const k = Math.min(1, (now - fx.popT) / 300), sc = 0.3 + 0.7 * k + Math.sin(k * Math.PI) * 0.25;
     const lines = fx.popText.split('\n'), size = 120;
@@ -358,7 +397,7 @@ function startRec() {
   stopRec(true);
   $('share').hidden = true;
   if (!REC_TYPE || !rc.captureStream || !micStream) return;      // no recording support -> game still works
-  const stream = new MediaStream([...rc.captureStream(30).getVideoTracks(), ...micStream.getAudioTracks()]);
+  const stream = new MediaStream([...rc.captureStream(30).getVideoTracks(), ...(mixDest?.stream || micStream).getAudioTracks()]);
   const chunks = [], rec = new MediaRecorder(stream, { mimeType: REC_TYPE, videoBitsPerSecond: 5e6, audioBitsPerSecond: 128e3 });
   rec.ondataavailable = e => e.data.size && chunks.push(e.data);
   rec.onstop = () => {
@@ -448,12 +487,27 @@ function endRound() {
   pop(`ZIEL!\n${m} m${best ? ' 🏆' : ''}`, 0, 'gold');
 }
 
+function skipIntro() {
+  try { introSrc?.stop(); } catch {}
+  introSrc = null; $('skip').hidden = true; $('sub').textContent = '';
+  const now = performance.now();
+  if (now < introEnd) { introEnd = now; roundStart = now + COUNTDOWN_MS; }
+}
+$('skip').onclick = skipIntro;
+
 function play() {
   $('overlay').hidden = true; $('prog').hidden = true; $('entry').hidden = true;
   speed = 0; gear = 1; rpm = 0; dist = 0; topSpeed = 0; crashes = 0;
   obstacles = []; steerX = 1; carX = 1; lastCount = 0; touch.on = false; $('touch').hidden = true;
-  roundStart = performance.now() + COUNTDOWN_MS; lastT = performance.now();
+  const now = performance.now(), introMs = introBuf ? introBuf.duration * 1000 : 0;
+  introStart = now; introEnd = now + introMs;
+  roundStart = introEnd + COUNTDOWN_MS; lastT = now;
   pop('', 0);
+  if (introBuf) {
+    introSrc = audio.createBufferSource(); introSrc.buffer = introBuf;
+    introSrc.connect(audio.destination); introSrc.connect(mixDest); introSrc.start();
+    $('skip').hidden = false;
+  }
   ensureCam();
   startRec();
   if (!playing) { playing = true; requestAnimationFrame(loop); }
@@ -469,8 +523,12 @@ function loop(t) {
     rpm += (r - rpm) * 0.3;
   } else rpm += -rpm * 0.05;
 
-  const counting = t < roundStart;
-  if (counting) {
+  const counting = t < roundStart, intro = t < introEnd;
+  if (intro) {
+    $('sub').innerHTML = subtitle(t).map(([w, said]) => said ? `<b>${w}</b>` : w).join(' ');
+    rpm = 0;                                                     // moderator on the speaker must not rev the engine
+  } else if (introSrc || !$('skip').hidden) { introSrc = null; $('skip').hidden = true; $('sub').textContent = ''; }
+  if (counting && !intro) {
     const n = Math.ceil((roundStart - t) / 1000);
     if (n !== lastCount) { lastCount = n; pop(String(n), 0, 'gold'); }
   } else if (lastCount) { lastCount = 0; pop('LOS!', 600, 'gold'); }
@@ -508,7 +566,7 @@ function loop(t) {
   $('zLo').classList.toggle('on', !counting && !maxed && armed);
   $('zHi').textContent = armed ? '✓' : 'HOCH';
   $('zLo').textContent = armed ? '↓ JETZT' : 'TIEF';
-  $('hint').textContent = counting ? 'Motor vorglühen – brumm schon mal!'
+  $('hint').textContent = intro ? '🎤 Lipsync mit dem Moderator!' : counting ? 'Motor vorglühen – brumm schon mal!'
     : maxed ? '5. Gang – hoch halten = Vollgas!'
     : armed ? '⬇ Jetzt schnell TIEF runter = Gang ' + (gear + 1)
     : '⬆ Ton hochziehen bis ins Feld HOCH';
