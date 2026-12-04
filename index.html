@@ -623,7 +623,7 @@ function draw() {
   for (let y = roadY - 60; y < h; y += 60) g.fillRect(w / 2 - 3, y, 6, 30);
   g.fillStyle = '#f80';
   for (const o of obstacles) g.fillRect(laneX(o.lane) - 17, o.y, 34, 34);
-  g.fillStyle = '#e33'; g.fillRect(cx - 15, carY, 30, 52);   // car
+  g.fillStyle = '#3c3'; g.fillRect(cx - 15, carY, 30, 52);   // car
   g.fillStyle = '#fff'; g.font = 'bold 14px system-ui'; g.textAlign = 'left';
   g.fillText('Crashes: ' + crashes, 8, 20);
 }
